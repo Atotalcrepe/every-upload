@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#17120f">
+<title>Every Upload</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#faf6f2,#17120f);
+  --card:light-dark(#ffffff,#221b17);
+  --line:light-dark(#e7ddd4,#3a2f29);
+  --ink:light-dark(#1d1714,#f3ece6);
+  --soft:light-dark(#6d625b,#b3a69c);
+  --red:#e8402f;
+  --redInk:#ffffff;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+h1{font-size:30px;line-height:1.05;margin:0;letter-spacing:-.02em}
+h1 span{display:block;font-size:15px;font-weight:500;color:var(--soft);letter-spacing:0;margin-top:6px}
+h2{font-size:15px;color:var(--soft);font-weight:600;margin:28px 0 10px}
+button,.btn{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.primary{background:var(--red);border-color:var(--red);color:var(--redInk);font-weight:600}
+.ghost{background:transparent}
+input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px}
+.row{display:flex;gap:8px}
+.row input{flex:1}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+.panel p{margin:0 0 10px;color:var(--soft);font-size:15px}
+#status{min-height:24px;margin:12px 2px;color:var(--soft);font-size:15px}
+#status.err{color:var(--red);font-weight:600}
+.chan{background:var(--card);border:1px solid var(--line);border-radius:16px;margin-bottom:10px;overflow:hidden}
+.chanHead{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-radius:0;background:transparent;padding:12px;min-height:72px}
+.chanHead img{width:48px;height:48px;border-radius:50%;flex:none;background:var(--line);object-fit:cover}
+.chanHead b{display:block;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chanHead small{display:block;color:var(--soft);font-size:14px}
+.lists{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 12px 12px}
+.chan.open .lists{display:grid}
+.lists a{display:flex;flex-direction:column;justify-content:center;min-height:64px;padding:10px 12px;border-radius:12px;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
+.lists a:first-child{background:var(--red);border-color:var(--red);color:var(--redInk)}
+.lists a b{font-size:16px}
+.lists a small{font-size:13px;opacity:.8}
+.again{margin:4px 0 0}
+.empty{color:var(--soft);font-size:15px}
+@media (prefers-reduced-motion:no-preference){.chan.open .lists{animation:drop .18s ease-out}@keyframes drop{from{opacity:0;transform:translateY(-4px)}}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Every Upload<span>Type a YouTuber, get a playlist of everything they've posted.</span></h1>
+    <button id="gear" class="ghost" type="button" aria-label="API key settings">Key</button>
+  </header>
+
+  <section id="keyBox" class="panel" hidden>
+    <p>Paste your YouTube Data API key. It stays on this phone only.</p>
+    <div class="row">
+      <input id="keyIn" type="password" autocomplete="off" spellcheck="false" aria-label="API key">
+      <button id="keySave" class="primary" type="button">Save</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="keyShow" class="ghost" type="button">Show</button>
+      <button id="keyClear" class="ghost" type="button">Remove key</button>
+    </div>
+  </section>
+
+  <form id="find" class="row" autocomplete="off">
+    <input id="q" type="search" placeholder="Name, @handle, or channel link" aria-label="YouTuber" enterkeyhint="search">
+    <button class="primary" type="submit">Find</button>
+  </form>
+  <div id="status" role="status"></div>
+  <div id="results"></div>
+
+  <section id="recentBox" hidden>
+    <h2>Recent</h2>
+    <div id="recent"></div>
+  </section>
+</main>
+
+<script>
+{
+  const API = 'https://www.googleapis.com/youtube/v3/';
+  const LISTS = [
+    ['UU',   'All uploads',  'Videos, Shorts, streams'],
+    ['UULF', 'Videos only',  'No Shorts or streams'],
+    ['UUSH', 'Shorts only',  'Just the Shorts'],
+    ['UULV', 'Live streams', 'Past streams only']
+  ];
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const compact = n => new Intl.NumberFormat(undefined, {notation:'compact', maximumFractionDigits:1}).format(Number(n) || 0);
+
+  let key = store.get('ytKey', '');
+  let recent = store.get('ytRecent', []);
+
+  function setStatus(msg, isErr) {
+    $('status').textContent = msg || '';
+    $('status').className = isErr ? 'err' : '';
+  }
+
+  function explain(reason, msg) {
+    const text = (reason || '') + ' ' + (msg || '');
+    if (/quota/i.test(text)) return "Google's daily limit for this kind of lookup is used up. It resets at midnight Pacific time. Recent channels below still work.";
+    if (/refer/i.test(text)) return 'The key is locked to a different website address. Check the Websites restriction on the key in Google Cloud.';
+    if (/keyInvalid|API key not valid/i.test(text)) return 'Google rejected the API key. Make sure it was pasted in full.';
+    if (/accessNotConfigured|has not been used|disabled/i.test(text)) return "YouTube Data API v3 isn't turned on in the key's Google Cloud project.";
+    return msg || 'Something went wrong talking to YouTube.';
+  }
+
+  async function api(path, params) {
+    const u = new URL(API + path);
+    for (const [k, v] of Object.entries({...params, key})) u.searchParams.set(k, v);
+    let r;
+    try { r = await fetch(u); } catch (e) { throw new Error("Couldn't reach YouTube. Check your connection."); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(explain(j.error?.errors?.[0]?.reason, j.error?.message));
+    return j;
+  }
+
+  function parse(raw) {
+    const s = raw.trim();
+    let m = s.match(/(UC[\w-]{22})/);
+    if (m) return {id: m[1]};
+    m = s.match(/youtube\.com\/@([^/?#\s]+)/i) || s.match(/^@(\S+)$/);
+    if (m) return {handle: decodeURIComponent(m[1])};
+    if (/^[\w.-]{3,30}$/.test(s)) return {handle: s, name: s};
+    return {name: s};
+  }
+
+  async function details(ids) {
+    const j = await api('channels', {part: 'snippet,statistics', id: ids.join(',')});
+    const items = j.items || [];
+    return ids.map(id => items.find(c => c.id === id)).filter(Boolean);
+  }
+
+  async function searchByName(name) {
+    const j = await api('search', {part: 'snippet', type: 'channel', q: name, maxResults: 6});
+    const ids = (j.items || []).map(i => i.id?.channelId).filter(Boolean);
+    return ids.length ? details(ids) : [];
+  }
+
+  function toSlim(c) {
+    return {
+      id: c.id,
+      title: c.snippet?.title || c.title,
+      handle: c.snippet?.customUrl || c.handle || '',
+      thumb: c.snippet?.thumbnails?.default?.url || c.thumb || '',
+      subs: c.statistics ? (c.statistics.hiddenSubscriberCount ? null : c.statistics.subscriberCount) : c.subs,
+      vids: c.statistics ? c.statistics.videoCount : c.vids
+    };
+  }
+
+  function card(c, open) {
+    const tail = c.id.slice(2);
+    const meta = [c.handle, c.subs != null ? compact(c.subs) + ' subscribers' : '', c.vids != null ? compact(c.vids) + ' uploads' : '']
+      .filter(Boolean).join(' · ');
+    return `<div class="chan${open ? ' open' : ''}" data-id="${esc(c.id)}">
+      <button class="chanHead" type="button" aria-expanded="${open}">
+        ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">'}
+        <span><b>${esc(c.title)}</b><small>${esc(meta)}</small></span>
+      </button>
+      <div class="lists">
+        ${LISTS.map(([p, label, sub]) => `<a href="https://www.youtube.com/playlist?list=${p}${esc(tail)}" target="_blank" rel="noopener"><b>${label}</b><small>${sub}</small></a>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  let shown = [];
+  function render(chans, offerSearch) {
+    shown = chans.map(toSlim);
+    $('results').innerHTML = shown.map((c, i) => card(c, shown.length === 1)).join('') +
+      (offerSearch ? `<button id="byName" class="ghost again" type="button">Not them? Search by name instead</button>` : '');
+  }
+
+  function remember(c) {
+    recent = [c, ...recent.filter(r => r.id !== c.id)].slice(0, 12);
+    store.set('ytRecent', recent);
+    renderRecent();
+  }
+
+  function renderRecent() {
+    $('recentBox').hidden = !recent.length;
+    $('recent').innerHTML = recent.map(c => card(c, false)).join('');
+  }
+
+  async function run(raw, forceName) {
+    if (!raw.trim()) return;
+    if (!key) { $('keyBox').hidden = false; setStatus('Add your API key first.', true); $('keyIn').focus(); return; }
+    const p = forceName ? {name: raw.trim()} : parse(raw);
+    $('results').innerHTML = '';
+    setStatus('Looking…');
+    try {
+      let chans = [];
+      let fromHandle = false;
+      if (p.id) chans = await details([p.id]);
+      else if (p.handle) {
+        const j = await api('channels', {part: 'snippet,statistics', forHandle: p.handle});
+        chans = j.items || [];
+        fromHandle = chans.length > 0;
+      }
+      if (!chans.length && p.name) chans = await searchByName(p.name);
+      if (!chans.length) { setStatus('No channel found. Try their exact @handle from their channel page.'); return; }
+      setStatus(chans.length > 1 ? 'Tap the right channel.' : '');
+      render(chans, fromHandle && p.name);
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+
+  function onListClick(e) {
+    const head = e.target.closest('.chanHead');
+    const link = e.target.closest('.lists a');
+    const box = e.target.closest('.chan');
+    if (!box) return;
+    if (head) {
+      const open = box.classList.toggle('open');
+      head.setAttribute('aria-expanded', open);
+    }
+    if (link) {
+      const c = shown.find(s => s.id === box.dataset.id) || recent.find(s => s.id === box.dataset.id);
+      if (c) remember(c);
+    }
+  }
+
+  $('find').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); run($('q').value); });
+  $('results').addEventListener('click', e => {
+    if (e.target.id === 'byName') { run($('q').value, true); return; }
+    onListClick(e);
+  });
+  $('recent').addEventListener('click', onListClick);
+
+  $('gear').addEventListener('click', () => { $('keyBox').hidden = !$('keyBox').hidden; if (!$('keyBox').hidden) $('keyIn').focus(); });
+  $('keySave').addEventListener('click', () => {
+    const v = $('keyIn').value.trim();
+    if (!v) { setStatus('Paste the key first.', true); return; }
+    key = v; store.set('ytKey', key);
+    $('keyBox').hidden = true; setStatus('Key saved.');
+  });
+  $('keyShow').addEventListener('click', () => {
+    const shown = $('keyIn').type === 'text';
+    $('keyIn').type = shown ? 'password' : 'text';
+    $('keyShow').textContent = shown ? 'Show' : 'Hide';
+  });
+  $('keyClear').addEventListener('click', () => {
+    key = ''; store.set('ytKey', ''); $('keyIn').value = ''; setStatus('Key removed from this phone.');
+  });
+
+  $('keyIn').value = key;
+  if (!key) $('keyBox').hidden = false;
+  renderRecent();
+}
+</script>
+</body>
+</html>
