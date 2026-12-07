@@ -52,12 +52,23 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
 .note{margin:0;font-size:14px;color:var(--soft)}
 .rBtns{display:flex;flex-wrap:wrap;gap:8px}
 .rBtns button{flex:1 1 auto}
-.vids{display:grid;gap:6px}
-.vid{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:center;padding:6px;border-radius:12px;border:1px solid var(--line);text-decoration:none;color:var(--ink)}
-.vid img{width:112px;height:63px;object-fit:cover;border-radius:8px;background:var(--line)}
-.vid b{font-size:15px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.vid small{display:block;margin-top:2px;color:var(--soft);font-size:13px}
-.vid.last{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
+.vids{display:grid;gap:8px}
+.part{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.part.last{border-width:2px;border-color:var(--ink)}
+.play{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;min-height:64px;text-decoration:none;color:var(--ink)}
+.play b{display:block;font-size:16px}
+.play small{display:block;color:var(--soft);font-size:13px}
+.play .go{flex:none;background:var(--red);color:var(--redInk);border-radius:999px;padding:8px 16px;font-weight:700;font-size:15px}
+.part details{border-top:1px solid var(--line)}
+.part summary{padding:12px 14px;min-height:44px;color:var(--soft);font-size:14px;cursor:pointer}
+.first{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:15px}
+.first small{display:block;color:var(--soft);font-size:13px}
+.hint{margin:0;font-size:14px;color:var(--ink);background:light-dark(#f3ece6,#2b231e);border-radius:10px;padding:10px 12px}
+.titles{margin:0;padding:0 14px 10px 42px}
+.titles li{padding:2px 0}
+.titles a{display:block;padding:6px 0;text-decoration:none;color:var(--ink);font-size:15px;line-height:1.3}
+.titles a small{display:block;color:var(--soft);font-size:12px}
+.titles a.last span{font-weight:700;text-decoration:underline}
 .again{margin:4px 0 0}
 @media (prefers-reduced-motion:no-preference){.chan.open .lists{animation:drop .18s ease-out}@keyframes drop{from{opacity:0;transform:translateY(-4px)}}}
 </style>
@@ -103,7 +114,8 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     ['UUSH', 'Shorts only',  'Just the Shorts'],
     ['UULV', 'Live streams', 'Past streams only']
   ];
-  const PAGE = 100;
+  const CHUNK = 50; // YouTube plays at most 50 videos from one watch_videos link
+  const playUrl = ids => 'https://www.youtube.com/watch_videos?video_ids=' + ids.join(',');
   const $ = id => document.getElementById(id);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -112,11 +124,15 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const compact = n => new Intl.NumberFormat(undefined, {notation:'compact', maximumFractionDigits:1}).format(Number(n) || 0);
   const day = t => new Date(t).toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
+  const dayOf = v => day(new Date(v + 'T12:00:00').getTime());
+  const startOfDay = v => new Date(v + 'T00:00:00').getTime();
+  const endOfDay = v => new Date(v + 'T23:59:59.999').getTime();
 
   let key = store.get('ytKey', '');
   let recent = store.get('ytRecent', []);
-  const ranges = store.get('ytRanges', {});
-  const lastSeen = store.get('ytLast', {});
+  const ranges = store.get('ytRanges2', {});      // per channel: {start, stop, type, order}
+  const lastPlayed = store.get('ytLastPlayed', {}); // per channel: video id playback last started from
+  const saved = store.get('ytResults', {});        // per channel: last results, so they survive a reload
 
   function setStatus(msg, isErr) {
     $('status').textContent = msg || '';
@@ -181,26 +197,71 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     };
   }
 
+  /* ---------- the start-point controls ---------- */
+
+  function readRange(box) {
+    return {
+      start: box.querySelector('.rStart').value,
+      stop: box.querySelector('.rStop').value,
+      type: box.querySelector('.rType').value,
+      order: box.querySelector('.rOrder').value
+    };
+  }
+
+  // Turns the settings into a time window plus a plain-English description of what will play.
+  function plan(r) {
+    const back = r.order === 'new';
+    let lo = -Infinity, hi = Infinity;
+    if (back) {
+      if (r.start) hi = endOfDay(r.start);
+      if (r.stop) lo = startOfDay(r.stop);
+    } else {
+      if (r.start) lo = startOfDay(r.start);
+      if (r.stop) hi = endOfDay(r.stop);
+    }
+    if (r.start && r.stop && lo > hi) {
+      return {error: back
+        ? 'Going back in time, the Stop date has to be earlier than the Start date.'
+        : 'Going forward in time, the Stop date has to be later than the Start date.'};
+    }
+    const begin = back
+      ? (r.start ? `the newest video posted on or before ${dayOf(r.start)}` : 'their newest video')
+      : (r.start ? `the first video posted on or after ${dayOf(r.start)}` : 'their very first video');
+    const end = back
+      ? (r.stop ? `back to ${dayOf(r.stop)}` : 'back to their very first video')
+      : (r.stop ? `forward to ${dayOf(r.stop)}` : 'forward to their newest video');
+    return {lo, hi, text: `Starts with ${begin}, then goes ${end}.`};
+  }
+
   function rangeHtml(c) {
     const r = ranges[c.id] || {};
     const type = r.type || 'UU';
-    const order = r.order || 'old';
+    const order = r.order || 'new';
     return `<div class="range">
-      <h3>Date range</h3>
-      <p class="note">Leave a date empty to go all the way in that direction.</p>
+      <h3>Start from a date</h3>
       <div class="rGrid">
-        <label>From<input class="rFrom" type="date" value="${esc(r.from || '')}"></label>
-        <label>To<input class="rTo" type="date" value="${esc(r.to || '')}"></label>
+        <label>Start at<input class="rStart" type="date" value="${esc(r.start || '')}"></label>
+        <label>Stop at (optional)<input class="rStop" type="date" value="${esc(r.stop || '')}"></label>
+        <label>Direction<select class="rOrder">
+          <option value="new"${order === 'new' ? ' selected' : ''}>Back in time</option>
+          <option value="old"${order === 'old' ? ' selected' : ''}>Forward in time</option>
+        </select></label>
         <label>Type<select class="rType">${LISTS.map(([p, label]) => `<option value="${p}"${p === type ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-        <label>Order<select class="rOrder"><option value="old"${order === 'old' ? ' selected' : ''}>Oldest first</option><option value="new"${order === 'new' ? ' selected' : ''}>Newest first</option></select></label>
       </div>
+      <p class="hint rHint"></p>
       <div class="rBtns">
-        <button class="primary rGo" type="button">Show videos</button>
+        <button class="primary rGo" type="button">Make playlist</button>
         <button class="ghost rClear" type="button">Clear dates</button>
       </div>
       <p class="note rStatus" role="status"></p>
       <div class="vids"></div>
     </div>`;
+  }
+
+  function updateHint(box) {
+    const p = plan(readRange(box));
+    const h = box.querySelector('.rHint');
+    h.textContent = p.error || p.text;
   }
 
   function card(c, open) {
@@ -219,11 +280,25 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     </div>`;
   }
 
+  // Fills in hints, and brings back the last results for each channel card on screen.
+  function hydrate(container) {
+    for (const box of container.querySelectorAll('.chan')) {
+      updateHint(box);
+      const s = saved[box.dataset.id];
+      if (s && s.list?.length) {
+        box._range = {list: s.list};
+        box.querySelector('.rStatus').textContent = s.summary + ' (saved from last time)';
+        drawParts(box);
+      }
+    }
+  }
+
   let shown = [];
   function render(chans, offerSearch) {
     shown = chans.map(toSlim);
     $('results').innerHTML = shown.map(c => card(c, shown.length === 1)).join('') +
       (offerSearch ? `<button id="byName" class="ghost again" type="button">Not them? Search by name instead</button>` : '');
+    hydrate($('results'));
   }
 
   function remember(c, rerender) {
@@ -235,6 +310,7 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
   function renderRecent() {
     $('recentBox').hidden = !recent.length;
     $('recent').innerHTML = recent.map(c => card(c, false)).join('');
+    hydrate($('recent'));
   }
 
   async function run(raw, forceName) {
@@ -261,26 +337,27 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     }
   }
 
-  /* ---------- date range ---------- */
+  /* ---------- results: YouTube playlists of up to 50, in order ---------- */
 
-  function vidHtml(v, lastId) {
-    const isLast = v.id === lastId;
-    return `<a class="vid${isLast ? ' last' : ''}" data-vid="${esc(v.id)}" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">
-      <img src="${esc(v.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">
-      <span><b>${esc(v.title)}</b><small>${day(v.t)}${isLast ? ' · last opened' : ''}</small></span>
-    </a>`;
-  }
-
-  function drawVids(box, upTo) {
-    const st = box._range;
-    st.count = Math.min(st.list.length, Math.max(upTo || 0, st.count || PAGE));
-    const lastId = lastSeen[box.dataset.id];
-    const lastIdx = st.list.findIndex(v => v.id === lastId);
-    let html = st.list.slice(0, st.count).map(v => vidHtml(v, lastId)).join('');
-    const btns = [];
-    if (st.count < st.list.length) btns.push(`<button class="ghost rMore" type="button">Show ${Math.min(PAGE, st.list.length - st.count)} more</button>`);
-    if (lastIdx >= 0) btns.push(`<button class="ghost rJump" type="button">Jump to last opened</button>`);
-    if (btns.length) html += `<div class="rBtns">${btns.join('')}</div>`;
+  function drawParts(box) {
+    const list = box._range.list;
+    const lastId = lastPlayed[box.dataset.id];
+    const openParts = [...box.querySelectorAll('.part details')].map(d => d.open);
+    let html = `<p class="first">First video<small>${esc(list[0].title)} · ${day(list[0].t)}</small></p>`;
+    for (let start = 0, n = 0; start < list.length; start += CHUNK, n++) {
+      const part = list.slice(start, start + CHUNK);
+      const hasLast = part.some(v => v.id === lastId);
+      html += `<div class="part${hasLast ? ' last' : ''}">
+        <a class="play" href="${playUrl(part.map(v => v.id))}" target="_blank" rel="noopener" data-start="${esc(part[0].id)}">
+          <span><b>Part ${n + 1}: videos ${start + 1} to ${start + part.length}</b>
+          <small>${day(part[0].t)} to ${day(part[part.length - 1].t)}${hasLast ? ' · last played from here' : ''}</small></span>
+          <span class="go">Play</span>
+        </a>
+        <details${openParts[n] ? ' open' : ''}><summary>Show titles (tap one to start there)</summary>
+          <ol class="titles" start="${start + 1}">${part.map(v => `<li><a href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener" data-start="${esc(v.id)}"${v.id === lastId ? ' class="last"' : ''}><span>${esc(v.title)}</span><small>${day(v.t)}${v.id === lastId ? ' · last played from here' : ''}</small></a></li>`).join('')}</ol>
+        </details>
+      </div>`;
+    }
     box.querySelector('.vids').innerHTML = html;
   }
 
@@ -294,16 +371,12 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     if (box._job) { box._job.stop = true; return; }
     if (!key) { $('keyBox').hidden = false; say('Add your API key first.', true); return; }
 
-    const from = box.querySelector('.rFrom').value;
-    const to = box.querySelector('.rTo').value;
-    const type = box.querySelector('.rType').value;
-    const order = box.querySelector('.rOrder').value;
-    const fromT = from ? new Date(from + 'T00:00:00').getTime() : -Infinity;
-    const toT = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity;
-    if (fromT > toT) { say('The From date is after the To date.', true); return; }
+    const r = readRange(box);
+    const p = plan(r);
+    if (p.error) { say(p.error, true); box.querySelector('.vids').innerHTML = ''; box._range = null; return; }
 
-    ranges[id] = {from, to, type, order};
-    store.set('ytRanges', ranges);
+    ranges[id] = r;
+    store.set('ytRanges2', ranges);
 
     const job = {stop: false};
     box._job = job;
@@ -314,47 +387,53 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
 
     try {
       do {
-        const j = await api('playlistItems', {part: 'snippet,contentDetails', playlistId: type + tail, maxResults: 50, pageToken: token});
+        const j = await api('playlistItems', {part: 'snippet,contentDetails', playlistId: r.type + tail, maxResults: 50, pageToken: token});
         const items = j.items || [];
         seen += items.length;
         let pageAllOlder = items.length > 0;
         for (const it of items) {
+          const vid = it.contentDetails?.videoId || '';
+          const title = it.snippet?.title || '';
           const t = Date.parse(it.contentDetails?.videoPublishedAt || it.snippet?.publishedAt);
-          if (!(t < fromT)) pageAllOlder = false;
-          if (t >= fromT && t <= toT && it.contentDetails?.videoId) {
-            const th = it.snippet?.thumbnails || {};
-            found.push({id: it.contentDetails.videoId, title: it.snippet?.title || '', t, thumb: (th.medium || th.default || {}).url || ''});
-          }
+          if (!(t < p.lo)) pageAllOlder = false;
+          if (!/^[\w-]{11}$/.test(vid) || title === 'Private video' || title === 'Deleted video' || isNaN(t)) continue;
+          if (t >= p.lo && t <= p.hi) found.push({id: vid, title, t});
         }
-        say(`Checked ${seen.toLocaleString()} uploads, ${found.length.toLocaleString()} in range…`);
+        say(`Checked ${seen.toLocaleString()} uploads, ${found.length.toLocaleString()} match so far…`);
         token = j.nextPageToken || '';
-        // Uploads come newest first, so once a whole page is older than From, nothing later can match.
+        // Uploads come newest first, so once a whole page is older than the window, nothing later can match.
         if (pageAllOlder) break;
       } while (token && !job.stop);
     } catch (e) {
       failed = true;
-      const label = LISTS.find(l => l[0] === type)[1];
-      if (e.code === 404 && type !== 'UU') say(`YouTube didn't return a "${label}" list for this channel. Try Type: All uploads.`, true);
+      const label = LISTS.find(l => l[0] === r.type)[1];
+      if (e.code === 404 && r.type !== 'UU') say(`YouTube didn't return a "${label}" list for this channel. Try Type: All uploads.`, true);
       else say(e.message, true);
     }
 
     box._job = null;
-    go.textContent = 'Show videos';
+    go.textContent = 'Make playlist';
     if (failed && !found.length) return;
 
-    found.sort((a, b) => order === 'old' ? a.t - b.t : b.t - a.t);
-    box._range = {list: found, count: 0};
-    const span = from && to ? `${day(fromT)} to ${day(toT)}` : from ? `${day(fromT)} onward` : to ? `up to ${day(toT)}` : 'all dates';
-    if (!failed) say(found.length
-      ? `${found.length.toLocaleString()} video${found.length === 1 ? '' : 's'}, ${span}${job.stop ? ' (stopped early)' : ''}.`
-      : `Nothing posted ${span}.`);
-    drawVids(box, PAGE);
-  }
+    // Remove repeats, then put them in the chosen direction.
+    const seenIds = new Set();
+    const list = found.filter(v => !seenIds.has(v.id) && seenIds.add(v.id));
+    list.sort((a, b) => r.order === 'new' ? b.t - a.t : a.t - b.t);
 
-  function markLast(box, vid) {
-    lastSeen[box.dataset.id] = vid;
-    store.set('ytLast', lastSeen);
-    if (box._range) drawVids(box);
+    if (!list.length) {
+      if (!failed) say('No videos match those dates.');
+      delete saved[id]; store.set('ytResults', saved);
+      return;
+    }
+    const parts = Math.ceil(list.length / CHUNK);
+    const summary = `${list.length.toLocaleString()} video${list.length === 1 ? '' : 's'} in ${parts} part${parts === 1 ? '' : 's'}${job.stop ? ' (stopped early)' : ''}. Each part plays straight through on YouTube.`;
+    if (!failed) say(summary);
+    box._range = {list};
+    saved[id] = {summary, list};
+    // Keep saved results for the 6 most recent channels only.
+    for (const k of Object.keys(saved)) if (k !== id && !recent.slice(0, 6).some(c => c.id === k)) delete saved[k];
+    store.set('ytResults', saved);
+    drawParts(box);
   }
 
   /* ---------- events ---------- */
@@ -373,18 +452,25 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     } else if (e.target.closest('.rGo')) {
       loadRange(box);
     } else if (e.target.closest('.rClear')) {
-      box.querySelector('.rFrom').value = '';
-      box.querySelector('.rTo').value = '';
-    } else if (e.target.closest('.rMore')) {
-      drawVids(box, box._range.count + PAGE);
-    } else if (e.target.closest('.rJump')) {
-      const idx = box._range.list.findIndex(v => v.id === lastSeen[box.dataset.id]);
-      drawVids(box, idx + 1);
-      box.querySelector('.vid.last')?.scrollIntoView({block: 'center', behavior: 'smooth'});
-    } else if (e.target.closest('.vid')) {
-      markLast(box, e.target.closest('.vid').dataset.vid);
+      box.querySelector('.rStart').value = '';
+      box.querySelector('.rStop').value = '';
+      updateHint(box);
+    } else if (e.target.closest('a[data-start]')) {
+      // Build the YouTube playlist from this video onward: up to 50 videos, in the order shown.
+      const a = e.target.closest('a[data-start]');
+      const list = box._range?.list || [];
+      const idx = list.findIndex(v => v.id === a.dataset.start);
+      if (idx >= 0) a.href = playUrl(list.slice(idx, idx + CHUNK).map(v => v.id));
+      lastPlayed[box.dataset.id] = a.dataset.start;
+      store.set('ytLastPlayed', lastPlayed);
       if (c()) remember(c(), !inRecent);
+      setTimeout(() => { if (box._range) drawParts(box); }, 400);
     }
+  }
+
+  function onCardChange(e) {
+    const box = e.target.closest('.chan');
+    if (box && e.target.closest('.range')) updateHint(box);
   }
 
   $('find').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); run($('q').value); });
@@ -393,6 +479,10 @@ input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radiu
     onCardClick(e);
   });
   $('recent').addEventListener('click', onCardClick);
+  $('results').addEventListener('change', onCardChange);
+  $('recent').addEventListener('change', onCardChange);
+  $('results').addEventListener('input', onCardChange);
+  $('recent').addEventListener('input', onCardChange);
 
   $('gear').addEventListener('click', () => { $('keyBox').hidden = !$('keyBox').hidden; if (!$('keyBox').hidden) $('keyIn').focus(); });
   $('keySave').addEventListener('click', () => {
