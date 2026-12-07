@@ -23,17 +23,18 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;ma
 h1{font-size:30px;line-height:1.05;margin:0;letter-spacing:-.02em}
 h1 span{display:block;font-size:15px;font-weight:500;color:var(--soft);letter-spacing:0;margin-top:6px}
 h2{font-size:15px;color:var(--soft);font-weight:600;margin:28px 0 10px}
-button,.btn{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px;cursor:pointer}
-button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+h3{font-size:16px;margin:0}
+button{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .primary{background:var(--red);border-color:var(--red);color:var(--redInk);font-weight:600}
 .ghost{background:transparent}
-input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px}
+input,select{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px}
 .row{display:flex;gap:8px}
 .row input{flex:1}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
 .panel p{margin:0 0 10px;color:var(--soft);font-size:15px}
 #status{min-height:24px;margin:12px 2px;color:var(--soft);font-size:15px}
-#status.err{color:var(--red);font-weight:600}
+#status.err,.rStatus.err{color:var(--red);font-weight:600}
 .chan{background:var(--card);border:1px solid var(--line);border-radius:16px;margin-bottom:10px;overflow:hidden}
 .chanHead{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-radius:0;background:transparent;padding:12px;min-height:72px}
 .chanHead img{width:48px;height:48px;border-radius:50%;flex:none;background:var(--line);object-fit:cover}
@@ -41,12 +42,23 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
 .chanHead small{display:block;color:var(--soft);font-size:14px}
 .lists{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 12px 12px}
 .chan.open .lists{display:grid}
-.lists a{display:flex;flex-direction:column;justify-content:center;min-height:64px;padding:10px 12px;border-radius:12px;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
-.lists a:first-child{background:var(--red);border-color:var(--red);color:var(--redInk)}
-.lists a b{font-size:16px}
-.lists a small{font-size:13px;opacity:.8}
+.lists>a{display:flex;flex-direction:column;justify-content:center;min-height:64px;padding:10px 12px;border-radius:12px;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
+.lists>a:first-child{background:var(--red);border-color:var(--red);color:var(--redInk)}
+.lists>a b{font-size:16px}
+.lists>a small{font-size:13px;opacity:.8}
+.range{grid-column:1/-1;display:grid;gap:10px;border-top:1px solid var(--line);margin-top:6px;padding-top:14px}
+.rGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.range label{display:grid;gap:4px;font-size:13px;color:var(--soft)}
+.note{margin:0;font-size:14px;color:var(--soft)}
+.rBtns{display:flex;flex-wrap:wrap;gap:8px}
+.rBtns button{flex:1 1 auto}
+.vids{display:grid;gap:6px}
+.vid{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:center;padding:6px;border-radius:12px;border:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.vid img{width:112px;height:63px;object-fit:cover;border-radius:8px;background:var(--line)}
+.vid b{font-size:15px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vid small{display:block;margin-top:2px;color:var(--soft);font-size:13px}
+.vid.last{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
 .again{margin:4px 0 0}
-.empty{color:var(--soft);font-size:15px}
 @media (prefers-reduced-motion:no-preference){.chan.open .lists{animation:drop .18s ease-out}@keyframes drop{from{opacity:0;transform:translateY(-4px)}}}
 </style>
 </head>
@@ -91,6 +103,7 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
     ['UUSH', 'Shorts only',  'Just the Shorts'],
     ['UULV', 'Live streams', 'Past streams only']
   ];
+  const PAGE = 100;
   const $ = id => document.getElementById(id);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -98,9 +111,12 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
   };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const compact = n => new Intl.NumberFormat(undefined, {notation:'compact', maximumFractionDigits:1}).format(Number(n) || 0);
+  const day = t => new Date(t).toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
 
   let key = store.get('ytKey', '');
   let recent = store.get('ytRecent', []);
+  const ranges = store.get('ytRanges', {});
+  const lastSeen = store.get('ytLast', {});
 
   function setStatus(msg, isErr) {
     $('status').textContent = msg || '';
@@ -109,20 +125,26 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
 
   function explain(reason, msg) {
     const text = (reason || '') + ' ' + (msg || '');
-    if (/quota/i.test(text)) return "Google's daily limit for this kind of lookup is used up. It resets at midnight Pacific time. Recent channels below still work.";
+    if (/quota/i.test(text)) return "Google's daily limit for this kind of lookup is used up. It resets at midnight Pacific time.";
     if (/refer/i.test(text)) return 'The key is locked to a different website address. Check the Websites restriction on the key in Google Cloud.';
     if (/keyInvalid|API key not valid/i.test(text)) return 'Google rejected the API key. Make sure it was pasted in full.';
     if (/accessNotConfigured|has not been used|disabled/i.test(text)) return "YouTube Data API v3 isn't turned on in the key's Google Cloud project.";
-    return msg || 'Something went wrong talking to YouTube.';
+    return (msg || 'Something went wrong talking to YouTube.').replace(/<[^>]+>/g, '');
   }
 
   async function api(path, params) {
     const u = new URL(API + path);
-    for (const [k, v] of Object.entries({...params, key})) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({...params, key})) if (v !== '' && v != null) u.searchParams.set(k, v);
     let r;
     try { r = await fetch(u); } catch (e) { throw new Error("Couldn't reach YouTube. Check your connection."); }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(explain(j.error?.errors?.[0]?.reason, j.error?.message));
+    if (!r.ok) {
+      const reason = j.error?.errors?.[0]?.reason || '';
+      const err = new Error(explain(reason, j.error?.message));
+      err.reason = reason;
+      err.code = r.status;
+      throw err;
+    }
     return j;
   }
 
@@ -159,6 +181,28 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
     };
   }
 
+  function rangeHtml(c) {
+    const r = ranges[c.id] || {};
+    const type = r.type || 'UU';
+    const order = r.order || 'old';
+    return `<div class="range">
+      <h3>Date range</h3>
+      <p class="note">Leave a date empty to go all the way in that direction.</p>
+      <div class="rGrid">
+        <label>From<input class="rFrom" type="date" value="${esc(r.from || '')}"></label>
+        <label>To<input class="rTo" type="date" value="${esc(r.to || '')}"></label>
+        <label>Type<select class="rType">${LISTS.map(([p, label]) => `<option value="${p}"${p === type ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label>Order<select class="rOrder"><option value="old"${order === 'old' ? ' selected' : ''}>Oldest first</option><option value="new"${order === 'new' ? ' selected' : ''}>Newest first</option></select></label>
+      </div>
+      <div class="rBtns">
+        <button class="primary rGo" type="button">Show videos</button>
+        <button class="ghost rClear" type="button">Clear dates</button>
+      </div>
+      <p class="note rStatus" role="status"></p>
+      <div class="vids"></div>
+    </div>`;
+  }
+
   function card(c, open) {
     const tail = c.id.slice(2);
     const meta = [c.handle, c.subs != null ? compact(c.subs) + ' subscribers' : '', c.vids != null ? compact(c.vids) + ' uploads' : '']
@@ -170,6 +214,7 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
       </button>
       <div class="lists">
         ${LISTS.map(([p, label, sub]) => `<a href="https://www.youtube.com/playlist?list=${p}${esc(tail)}" target="_blank" rel="noopener"><b>${label}</b><small>${sub}</small></a>`).join('')}
+        ${rangeHtml(c)}
       </div>
     </div>`;
   }
@@ -177,14 +222,14 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
   let shown = [];
   function render(chans, offerSearch) {
     shown = chans.map(toSlim);
-    $('results').innerHTML = shown.map((c, i) => card(c, shown.length === 1)).join('') +
+    $('results').innerHTML = shown.map(c => card(c, shown.length === 1)).join('') +
       (offerSearch ? `<button id="byName" class="ghost again" type="button">Not them? Search by name instead</button>` : '');
   }
 
-  function remember(c) {
+  function remember(c, rerender) {
     recent = [c, ...recent.filter(r => r.id !== c.id)].slice(0, 12);
     store.set('ytRecent', recent);
-    renderRecent();
+    if (rerender) renderRecent();
   }
 
   function renderRecent() {
@@ -216,27 +261,138 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
     }
   }
 
-  function onListClick(e) {
-    const head = e.target.closest('.chanHead');
-    const link = e.target.closest('.lists a');
+  /* ---------- date range ---------- */
+
+  function vidHtml(v, lastId) {
+    const isLast = v.id === lastId;
+    return `<a class="vid${isLast ? ' last' : ''}" data-vid="${esc(v.id)}" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">
+      <img src="${esc(v.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      <span><b>${esc(v.title)}</b><small>${day(v.t)}${isLast ? ' · last opened' : ''}</small></span>
+    </a>`;
+  }
+
+  function drawVids(box, upTo) {
+    const st = box._range;
+    st.count = Math.min(st.list.length, Math.max(upTo || 0, st.count || PAGE));
+    const lastId = lastSeen[box.dataset.id];
+    const lastIdx = st.list.findIndex(v => v.id === lastId);
+    let html = st.list.slice(0, st.count).map(v => vidHtml(v, lastId)).join('');
+    const btns = [];
+    if (st.count < st.list.length) btns.push(`<button class="ghost rMore" type="button">Show ${Math.min(PAGE, st.list.length - st.count)} more</button>`);
+    if (lastIdx >= 0) btns.push(`<button class="ghost rJump" type="button">Jump to last opened</button>`);
+    if (btns.length) html += `<div class="rBtns">${btns.join('')}</div>`;
+    box.querySelector('.vids').innerHTML = html;
+  }
+
+  async function loadRange(box) {
+    const id = box.dataset.id;
+    const tail = id.slice(2);
+    const go = box.querySelector('.rGo');
+    const out = box.querySelector('.rStatus');
+    const say = (msg, err) => { out.textContent = msg; out.className = 'note rStatus' + (err ? ' err' : ''); };
+
+    if (box._job) { box._job.stop = true; return; }
+    if (!key) { $('keyBox').hidden = false; say('Add your API key first.', true); return; }
+
+    const from = box.querySelector('.rFrom').value;
+    const to = box.querySelector('.rTo').value;
+    const type = box.querySelector('.rType').value;
+    const order = box.querySelector('.rOrder').value;
+    const fromT = from ? new Date(from + 'T00:00:00').getTime() : -Infinity;
+    const toT = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity;
+    if (fromT > toT) { say('The From date is after the To date.', true); return; }
+
+    ranges[id] = {from, to, type, order};
+    store.set('ytRanges', ranges);
+
+    const job = {stop: false};
+    box._job = job;
+    go.textContent = 'Stop';
+    box.querySelector('.vids').innerHTML = '';
+    const found = [];
+    let seen = 0, token = '', failed = false;
+
+    try {
+      do {
+        const j = await api('playlistItems', {part: 'snippet,contentDetails', playlistId: type + tail, maxResults: 50, pageToken: token});
+        const items = j.items || [];
+        seen += items.length;
+        let pageAllOlder = items.length > 0;
+        for (const it of items) {
+          const t = Date.parse(it.contentDetails?.videoPublishedAt || it.snippet?.publishedAt);
+          if (!(t < fromT)) pageAllOlder = false;
+          if (t >= fromT && t <= toT && it.contentDetails?.videoId) {
+            const th = it.snippet?.thumbnails || {};
+            found.push({id: it.contentDetails.videoId, title: it.snippet?.title || '', t, thumb: (th.medium || th.default || {}).url || ''});
+          }
+        }
+        say(`Checked ${seen.toLocaleString()} uploads, ${found.length.toLocaleString()} in range…`);
+        token = j.nextPageToken || '';
+        // Uploads come newest first, so once a whole page is older than From, nothing later can match.
+        if (pageAllOlder) break;
+      } while (token && !job.stop);
+    } catch (e) {
+      failed = true;
+      const label = LISTS.find(l => l[0] === type)[1];
+      if (e.code === 404 && type !== 'UU') say(`YouTube didn't return a "${label}" list for this channel. Try Type: All uploads.`, true);
+      else say(e.message, true);
+    }
+
+    box._job = null;
+    go.textContent = 'Show videos';
+    if (failed && !found.length) return;
+
+    found.sort((a, b) => order === 'old' ? a.t - b.t : b.t - a.t);
+    box._range = {list: found, count: 0};
+    const span = from && to ? `${day(fromT)} to ${day(toT)}` : from ? `${day(fromT)} onward` : to ? `up to ${day(toT)}` : 'all dates';
+    if (!failed) say(found.length
+      ? `${found.length.toLocaleString()} video${found.length === 1 ? '' : 's'}, ${span}${job.stop ? ' (stopped early)' : ''}.`
+      : `Nothing posted ${span}.`);
+    drawVids(box, PAGE);
+  }
+
+  function markLast(box, vid) {
+    lastSeen[box.dataset.id] = vid;
+    store.set('ytLast', lastSeen);
+    if (box._range) drawVids(box);
+  }
+
+  /* ---------- events ---------- */
+
+  function onCardClick(e) {
     const box = e.target.closest('.chan');
     if (!box) return;
-    if (head) {
+    const inRecent = !!box.closest('#recent');
+    const c = () => shown.find(s => s.id === box.dataset.id) || recent.find(s => s.id === box.dataset.id);
+
+    if (e.target.closest('.chanHead')) {
       const open = box.classList.toggle('open');
-      head.setAttribute('aria-expanded', open);
-    }
-    if (link) {
-      const c = shown.find(s => s.id === box.dataset.id) || recent.find(s => s.id === box.dataset.id);
-      if (c) remember(c);
+      box.querySelector('.chanHead').setAttribute('aria-expanded', open);
+    } else if (e.target.closest('.lists > a')) {
+      if (c()) remember(c(), !inRecent);
+    } else if (e.target.closest('.rGo')) {
+      loadRange(box);
+    } else if (e.target.closest('.rClear')) {
+      box.querySelector('.rFrom').value = '';
+      box.querySelector('.rTo').value = '';
+    } else if (e.target.closest('.rMore')) {
+      drawVids(box, box._range.count + PAGE);
+    } else if (e.target.closest('.rJump')) {
+      const idx = box._range.list.findIndex(v => v.id === lastSeen[box.dataset.id]);
+      drawVids(box, idx + 1);
+      box.querySelector('.vid.last')?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    } else if (e.target.closest('.vid')) {
+      markLast(box, e.target.closest('.vid').dataset.vid);
+      if (c()) remember(c(), !inRecent);
     }
   }
 
   $('find').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); run($('q').value); });
   $('results').addEventListener('click', e => {
     if (e.target.id === 'byName') { run($('q').value, true); return; }
-    onListClick(e);
+    onCardClick(e);
   });
-  $('recent').addEventListener('click', onListClick);
+  $('recent').addEventListener('click', onCardClick);
 
   $('gear').addEventListener('click', () => { $('keyBox').hidden = !$('keyBox').hidden; if (!$('keyBox').hidden) $('keyIn').focus(); });
   $('keySave').addEventListener('click', () => {
@@ -246,9 +402,9 @@ input{font:inherit;font-size:16px;width:100%;min-height:48px;border-radius:12px;
     $('keyBox').hidden = true; setStatus('Key saved.');
   });
   $('keyShow').addEventListener('click', () => {
-    const shown = $('keyIn').type === 'text';
-    $('keyIn').type = shown ? 'password' : 'text';
-    $('keyShow').textContent = shown ? 'Show' : 'Hide';
+    const vis = $('keyIn').type === 'text';
+    $('keyIn').type = vis ? 'password' : 'text';
+    $('keyShow').textContent = vis ? 'Show' : 'Hide';
   });
   $('keyClear').addEventListener('click', () => {
     key = ''; store.set('ytKey', ''); $('keyIn').value = ''; setStatus('Key removed from this phone.');
